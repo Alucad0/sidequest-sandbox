@@ -147,9 +147,7 @@ def show_entries(entries):
     for n, e in enumerate(entries, 1):
         if e.status == "already reported":
             mark = "✓"
-        elif e.status.startswith(reporter.NOT_REPORTING):
-            mark = "–"
-        elif e.status:
+        elif e.status and e.status != "not worked yet":
             mark = "✗"
         else:
             mark = " "
@@ -158,7 +156,13 @@ def show_entries(entries):
         moved = "   (moved later, the time was taken)" if e.moved and not e.status else ""
         title = ev.title + (" (extra)" if e.extra else "")
         print(f"  {n:>3} {mark} {DAYS[ev.start.weekday()]} {ev.start:%d %b}  {ev.start:%H:%M}-{ev.end:%H:%M}  {title:<26}"
-              f" -> {e.start:%H:%M}-{e.end:%H:%M} {length:4.2f} h  {e.status or e.comment()}{moved}")
+              f" -> {e.start:%H:%M}-{e.end:%H:%M} {length:4.2f} h  {status(e)}{moved}")
+
+
+def status(e):
+    if e.status == "already reported":
+        return f"reported, {e.approval}" if e.approval else "reported"
+    return e.status or e.comment()
 
 
 def pick_placement(medvind):
@@ -179,7 +183,7 @@ def pick_placement(medvind):
 REPORT_HELP = """
 What now?
   r 1 3 5-8   report these in Medvind (or r all)
-  s 2         don't report these (asks why)
+  s 2         don't report these (asks why, removes reported ones from Medvind)
   u 2         report these after all
   o 4         add overtime to session 4
   Enter       quit"""
@@ -218,7 +222,7 @@ def report(args):
                   f"  ({settings.get('time_type_text', '')}, account {settings['account']}, "
                   f"factor {args.factor}, övning {args.factor_ovning})")
             show_entries(entries)
-            print("\n✓ reported   ✗ can't be reported   – you chose not to report it")
+            print("\n✓ reported   ✗ not reported or can't be, the reason is after it")
             if args.dry_run:
                 print(f"\nDry run, {sum(not e.status for e in entries)} could be reported")
                 return
@@ -247,44 +251,73 @@ def act(command, entries, days, medvind, settings, reported, factors):
         return True
 
     if verb == "r":
-        ready = [e for e in chosen if not e.status]
-        if len(ready) < len(chosen):
-            print(f"  {len(chosen) - len(ready)} of those can't be reported and are left out")
-        if not ready:
-            return True
-        # plan again with only the picked ones, so one left out doesn't push the others later
-        extras = {x.id: x for x in reporter.load_extras()}
-        again = reporter.plan([e.event for e in ready if e.event.id not in extras],
-                              [extras[e.event.id] for e in ready if e.event.id in extras], factors)
-        days.update(reporter.check(again, medvind, settings, reported))
-        ready = [e for e in again if not e.status]
-        total = sum(Decimal(int((e.end - e.start).total_seconds()) // 60) for e in ready) / 60
-        print("\nReporting:")
-        show_entries(ready)
-        if input(f"Report these {len(ready)}, {total:.2f} h, in Medvind? (y/n): ").strip().lower() not in ("y", "j", "yes", "ja"):
-            return True
-        done, problems = reporter.report(ready, days, medvind, settings, reported)
-        for problem in problems:
-            print("  " + problem)
-        print(f"Reported {done} of {len(ready)} in Medvind, they still need your manager's approval")
+        report_chosen(chosen, days, medvind, settings, reported, factors)
     elif verb == "s":
-        chosen = [e for e in chosen if e.status != "already reported" and not e.status.startswith(reporter.NOT_REPORTING)]
+        done = [e for e in chosen if e.status == "already reported"]
+        chosen = [e for e in chosen if e.status != "already reported" and not e.skipped]
+        if done:
+            # reported ones are taken out of Medvind first, if Medvind still allows it
+            print("\nAlready reported, so they'd be removed from Medvind:")
+            show_entries(done)
+            if yes(f"Remove these {len(done)} from Medvind?"):
+                removed, problems = reporter.unreport(done, days, medvind, reported)
+                for problem in problems:
+                    print("  " + problem)
+                print(f"Removed {len(removed)} of {len(done)} from Medvind")
+                chosen += removed
         if not chosen:
-            print("Those are already reported or already left out")
+            print("Nothing to leave out" + (" (those are already left out)" if not done else ""))
             return True
         reason = input("Why aren't you reporting them? (optional, e.g. sjuk): ").strip()
         reporter.skip(chosen, reason)
         print(f"Won't report {len(chosen)}")
     elif verb == "u":
-        chosen = [e for e in chosen if e.status.startswith(reporter.NOT_REPORTING)]
+        chosen = [e for e in chosen if e.skipped]
+        if not chosen:
+            print("Only ones you chose not to report can be reported after all")
+            return True
         reporter.unskip(chosen)
         print(f"{len(chosen)} can be reported again")
+        for e in chosen:
+            e.status, e.skipped = "", False
+        # and report them right away, it still asks first
+        report_chosen(chosen, days, medvind, settings, reported, factors)
     else:
         if len(chosen) != 1 or chosen[0].extra:
             print("Give the number of one calendar session, e.g. o 4")
             return True
         add_overtime(chosen[0].event)
     return True
+
+
+def yes(question):
+    return input(question + " (y/n): ").strip().lower() in ("y", "j", "yes", "ja")
+
+
+def report_chosen(chosen, days, medvind, settings, reported, factors):
+    ready = [e for e in chosen if not e.status]
+    if len(ready) < len(chosen):
+        print(f"  {len(chosen) - len(ready)} of those can't be reported and are left out")
+    if not ready:
+        return
+    # plan again with only the picked ones, so one left out doesn't push the others later
+    extras = {x.id: x for x in reporter.load_extras()}
+    again = reporter.plan([e.event for e in ready if e.event.id not in extras],
+                          [extras[e.event.id] for e in ready if e.event.id in extras], factors)
+    days.update(reporter.check(again, medvind, settings, reported))
+    ready = [e for e in again if not e.status]
+    if not ready:
+        print("  none of them can be reported now")
+        return
+    total = sum(Decimal(int((e.end - e.start).total_seconds()) // 60) for e in ready) / 60
+    print("\nReporting:")
+    show_entries(ready)
+    if not yes(f"Report these {len(ready)}, {total:.2f} h, in Medvind?"):
+        return
+    done, problems = reporter.report(ready, days, medvind, settings, reported)
+    for problem in problems:
+        print("  " + problem)
+    print(f"Reported {done} of {len(ready)} in Medvind, they still need your manager's approval")
 
 
 def add_overtime(session):

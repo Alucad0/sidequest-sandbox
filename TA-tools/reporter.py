@@ -16,7 +16,7 @@ SETTINGS = HERE / "settings.json"  # placement, time type, task and account to r
 REPORTED = HERE / "reported.json"  # what's already reported, so nothing is reported twice
 EXTRAS = HERE / "extras.json"  # extra work entered in the app
 SKIPPED = HERE / "skipped.json"  # sessions you chose not to report
-NOT_REPORTING = "not reporting (your choice)"
+NOT_REPORTED = "not reported"
 # KTH's schablonfaktor, preparation included: övningar count double, labs and the rest 1.8
 FACTORS = {"övning": "2", "other": "1.8"}
 EXTRA_KINDS = ["Rättning", "Förlängd labb", "Annat"]
@@ -175,6 +175,8 @@ class Entry:
     extra: bool = False
     moved: bool = False  # moved later, the planned time was taken in Medvind
     status: str = ""  # empty = can be reported
+    skipped: bool = False  # you chose not to report it
+    approval: str = ""  # for reported shifts: whether your manager has approved (attested) it in Medvind
 
     @property
     def day(self):
@@ -315,17 +317,19 @@ def check(entries, medvind, settings, reported):
     # shifts this program reported, so they aren't mistaken for ones reported by hand
     ours = {(r["date"], r["start"], r["end"]) for r in reported.values()}
     for entry in entries:
-        entry.status, entry.moved = "", False
+        entry.status, entry.moved, entry.skipped, entry.approval = "", False, False, ""
         if entry.event.id in reported:
             entry.status = "already reported"
             done = reported[entry.event.id]
             entry.start = datetime.fromisoformat(f"{done['date']}T{done['start']}")
             entry.end = datetime.fromisoformat(f"{done['date']}T{done['end']}")
         elif entry.event.id in skipped:
-            entry.status = NOT_REPORTING + (f": {skipped[entry.event.id]['reason']}" if skipped[entry.event.id].get("reason") else "")
+            reason = skipped[entry.event.id].get("reason")
+            entry.status = NOT_REPORTED + (f": {reason}" if reason else " (your choice)")
+            entry.skipped = True
         elif entry.event.end > now:
             entry.status = "not worked yet"
-        if entry.status:
+        if entry.status and entry.status != "already reported":
             continue
         if entry.day not in loaded:
             loaded[entry.day] = medvind.load_day(entry.day)
@@ -334,12 +338,25 @@ def check(entries, medvind, settings, reported):
             # every placement's shifts count as busy, like the daily planning on another placement
             taken[entry.day] = [(int(i["start"]), int(i["slut"])) for e in loaded[entry.day] for i in e.get("intv", [])]
         day = own[entry.day]
+        if entry.status == "already reported":
+            key = (minutes(entry.start), minutes(entry.end))
+            shift = next((i for i in (day or {}).get("intv", []) if (int(i["start"]), int(i["slut"])) == key), None)
+            if shift is None:
+                entry.approval = "but it's no longer in Medvind"
+            elif shift.get("godk_tidpunkt"):
+                entry.approval = f"approved {shift['godk_tidpunkt'][:10]}"
+            else:
+                entry.approval = "waiting for approval"
+            continue
         worked = (minutes(entry.event.start), minutes(entry.event.end))
         if day is None:
             entry.status = "placement not open that day"
         elif day.get("readonly") == "1":
-            entry.status = day.get("readonly_reason") or "locked"
-        elif any(int(i["start"]) < worked[1] and worked[0] < int(i["slut"])
+            # the day can't be changed in Medvind, e.g. "Låst, period (delvis) attesterad" once the manager approved it
+            entry.status = f"{NOT_REPORTED}: Medvind says {day.get('readonly_reason') or 'the day is locked'}"
+        # extra work only exists here, so reported.json is enough to never report it twice; a shift during it is
+        # most likely its session's own (overtime right after a lab), and place() moves the extra time past it
+        elif not entry.extra and any(int(i["start"]) < worked[1] and worked[0] < int(i["slut"])
                  and (entry.day.isoformat(), clock_hm(int(i["start"])), clock_hm(int(i["slut"]))) not in ours
                  for i in day.get("intv", [])):
             # a shift on your placement during the work itself, most likely reported by hand
@@ -355,6 +372,41 @@ def check(entries, medvind, settings, reported):
             entry.start, entry.end = moved, moved + length
             taken[entry.day].append((start, start + int(length.total_seconds()) // 60))
     return own
+
+
+def unreport(chosen, days, medvind, reported):
+    # takes reported shifts out of Medvind again, returns (the entries removed, problems)
+    removed, problems = [], []
+    for day in sorted({e.day for e in chosen}):
+        new = [e for e in chosen if e.day == day]
+        entry = days.get(day)
+        if entry is None:
+            problems.append(f"{day}: your placement isn't open that day in Medvind")
+            continue
+        if entry.get("readonly") == "1":
+            problems.append(f"{day}: can't be changed, Medvind says {entry.get('readonly_reason') or 'the day is locked'}")
+            continue
+        keys = {(minutes(e.start), minutes(e.end)) for e in new}
+        entry = dict(entry)
+        # the day is saved as a whole, so it's sent again with every shift except these
+        entry["intv"] = [i for i in entry.get("intv", []) if (int(i["start"]), int(i["slut"])) not in keys]
+        try:
+            medvind.save_day(entry, day)
+        except MedvindError as error:
+            problems.append(f"{day}: not removed, Medvind said: {error}")
+            continue
+        saved = next((e for e in medvind.load_day(day)
+                      if e["anstnr"] == entry["anstnr"] and e["planid"] == entry["planid"]), {})
+        days[day] = saved or entry
+        there = {(int(i["start"]), int(i["slut"])) for i in saved.get("intv", [])}
+        for e in new:
+            if (minutes(e.start), minutes(e.end)) in there:
+                problems.append(f"{day} {e.event.title}: still in Medvind after removing it")
+            else:
+                reported.pop(e.event.id, None)
+                removed.append(e)
+        save_json(REPORTED, reported)
+    return removed, problems
 
 
 def report(chosen, days, medvind, settings, reported):

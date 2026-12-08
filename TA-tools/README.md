@@ -6,14 +6,23 @@ One terminal program for TA work at KTH:
 - **report:** the sessions in WORK, and extra work, reported as worked hours in Medvind (KTH-HR → Egenrapportering → Min arbetstid). Sessions you didn't work can be left out, and overtime added.
 - **extra:** grading, or anything else that isn't a calendar session.
 
-It replaces the [schedule finder](../schedule-finder/) and the [Medvind reporter](../medvind-reporter/).
-
 ## Usage
+
+Run it from this folder:
+
+```bash
+cd TA-tools
+```
 
 ```bash
 pip install -r requirements.txt
+```
+
+```bash
 python ta_tools.py
 ```
+
+From the repository root, `python TA-tools/ta_tools.py` works too.
 
 That shows a menu. Or go straight to one part:
 
@@ -78,24 +87,25 @@ Picked sessions get the title `DD1310-Övning`, TimeEdit's time and room, and th
 It reads WORK and your extra work, then opens Medvind in its own browser window, where you log in to KTH yourself (it never sees your password). The first time, you pick your Medvind placement; its time type, task and account are copied from your last shift there, so report one shift by hand first. Placements marked **RAPPORTERA EJ TID HÄR** are never used.
 
 ```output
-    1 ✓ Wed 04 Nov  16:00-18:00  DD1310-Datorlaboration     -> 14:45-18:00 3.25 h  already reported
+    1 ✓ Wed 04 Nov  16:00-18:00  DD1310-Datorlaboration     -> 14:45-18:00 3.25 h  reported, approved 2026-12-07
     2   Thu 12 Nov  19:00-21:00  DD1310-Rättning (extra)    -> 19:00-21:00 2.00 h  DD1310-rättning, Vahid Mosavat, lab 3, 19-21, 2h*1=2h
-    3 – Thu 19 Nov  08:00-10:00  DD1310-Datorlaboration     -> 06:15-10:00 3.75 h  not reporting (your choice): sjuk
+    3 ✗ Thu 19 Nov  08:00-10:00  DD1310-Datorlaboration     -> 06:15-10:00 3.75 h  not reported: sjuk
     4   Fri 20 Nov  10:00-11:00  DD1310-Övning              -> 09:30-11:00 1.50 h  DD1310-övn, Emma Enström Kreitz, TINTE, 10-11, 0.75h*2=1.5h
 
 What now?
   r 1 3 5-8   report these in Medvind (or r all)
-  s 2         don't report these (asks why)
+  s 2         don't report these (asks why, removes reported ones from Medvind)
   u 2         report these after all
   o 4         add overtime to session 4
   Enter       quit
 ```
 
-`✓` is already reported, `✗` can't be reported (the line says why), `–` is one you chose not to report.
+`✓` is reported, with whether your manager has approved it in Medvind yet. `✗` is not reported, with the reason after it: the one you gave with `s`, or why it can't be (e.g. Medvind says `Låst, period (delvis) attesterad` when the period is already approved). Sessions not worked yet have no mark.
 
 - **r:** reports them. It shows the shifts and total hours and asks before saving anything.
-- **s:** for a session you didn't work (sick, someone else took it). It asks for an optional reason and is left out from then on, kept in `skipped.json`. **u** undoes it.
-- **o:** overtime at a session: the minutes, before or after it, the factor (default 1) and a note. It's added as extra work (`DD1310-Förlängd labb` or `Förlängd övning`) with the session's teacher, and can be reported even if the session already is.
+- **s:** for a session you didn't work (sick, someone else took it). It asks for an optional reason and is left out from then on, kept in `skipped.json`. On one that's already reported, it first asks to remove the shift from Medvind, which works until the period is locked (approved).
+- **u:** reports a left-out session after all. It plans it and asks before saving, like **r**.
+- **o:** overtime at a session: the minutes, before or after it, the factor (default 1) and a note. It's added as extra work (`DD1310-Förlängd labb` or `Förlängd övning`) with the session's teacher. It can be reported after the session already is: it's reported as its own shift, moved past the session's shift if that's still running, e.g. 17:00–17:30 after a lab reported as 13:45–17:00.
 
 | Option | |
 |---|---|
