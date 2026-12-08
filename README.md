@@ -8,11 +8,13 @@ A collection of smaller games and projects.
 - [x] [KTH schedule finder](schedule-finder/): finds TA labs and övningar that don't clash with your own courses on TimeEdit, and adds the ones you pick to Google Calendar
 - [x] [Samsung Notes sync](samsung-notes-sync/): copies your notes as .sdocx and PDF to GitHub and Google Drive, keeping the folders and updating only changed notes
 - [x] [Medvind reporter](medvind-reporter/): reports the sessions in your WORK calendar as worked hours in KTH's Medvind, never the same one twice
+- [x] [TA tools](TA-tools/): the schedule finder and Medvind reporter in one terminal program, plus extra work like grading or overtime at a lab
+- [x] [The Adventure of a Portal King](portal-king/): climb out of a cave with a portal gun, a Rust and Bevy remake with home-made art and sound
 
 ## TODO
 
-- [ ] PortalKing
 - [ ] Demon Bluff solver
+- [ ] 100 exercises of CTF
 - [ ] Minesweeper
 - [ ] Sudoku
 - [ ] Chess

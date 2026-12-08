@@ -1,0 +1,9 @@
+credentials.json
+token.json
+settings.json
+reported.json
+extras.json
+skipped.json
+prefs.json
+browser-profile/
+__pycache__/
